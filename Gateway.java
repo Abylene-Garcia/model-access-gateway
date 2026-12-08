@@ -92,15 +92,31 @@ public class Gateway {
         {
             client.setSoTimeout(5_000);
             IncomingRequest request = readRequest(client.getInputStream());
-            if (!request.path().equals("/chat")){
-                writeSafely(client,404, "Not found", "Not found. \n");
+            if (!request.path().equals("/chat")) {
+                writeResponse(client.getOutputStream(), 404, "Not Found", "Not found.\n");
                 return;
             }
-            if (!request.method().equals("POST")){
-                writeResponse(client.getOutputStream(), 405, "Method Not Allowed", "Use POST for /chat.\n", Map.of("Allow", "POST"));
+            if (!request.method().equals("POST")) {
+                writeResponse(client.getOutputStream(), 405, "Method Not Allowed",
+                        "Use POST for /chat.\n", Map.of("Allow", "POST"));
                 return;
             }
+
+            // Validate everything BEFORE contacting any backend service.
             String userId = request.headers().get("x-user-id");
+            if (userId == null || !userId.matches("[A-Za-z0-9._-]{1,64}")) {
+                throw new RequestException("Missing or invalid X-User-ID");
+            }
+            String contentType = request.headers().get("content-type");
+            if (contentType == null
+                    || !contentType.split(";", 2)[0].trim().equalsIgnoreCase("text/plain")) {
+                throw new RequestException("Content-Type must be text/plain");
+            }
+            String query = new String(request.body(), StandardCharsets.UTF_8);
+            if (query.isBlank()) {
+                throw new RequestException("Query must not be blank");
+            }
+
             long window = currentWindow();
             String key = "usage:" + window + ":" + userId;
 
@@ -127,7 +143,7 @@ public class Gateway {
                 writeResponse(client.getOutputStream(), 429, "Too Many Requests", "Rate limit exceeded for " + userId + ".\n");
                 return;
             }
-            String query = new String(request.body(), StandardCharsets.UTF_8);
+
             String answer = fllm.query(query);
             writeResponse(client.getOutputStream(), 200, "OK", answer + "\n");
 
